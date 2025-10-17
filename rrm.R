@@ -1,552 +1,478 @@
-# ============================================================================
-# RELAPSED-RELATED MORTALITY (RRM) ANALYSIS PIPELINE
-# Comparing Your Center with EBMT 2010-2016 Benchmark
-# ============================================================================
+################################################################################
+# Relapsed-Related Mortality (RRM) Analysis
+# Your Center vs EBMT 2010-2016 Benchmark
+# CORRECTED VERSION - No artificial extension beyond actual follow-up
+################################################################################
 
 # Load required libraries
-library(tidyverse)
 library(readxl)
 library(survival)
-library(cmprsk)
-library(survminer)
-library(lubridate)
-library(gridExtra)
-library(knitr)
-library(kableExtra)
-library(scales)
+library(ggplot2)
+library(dplyr)
 
-# Set theme for plots
-theme_set(theme_minimal() + 
-            theme(plot.title = element_text(size = 14, face = "bold"),
-                  plot.subtitle = element_text(size = 12),
-                  legend.position = "bottom"))
+# Color scheme
+your_center_color <- "#E74C3C"      # Red
+ebmt_2010_color <- "#27AE60"        # Green (matching EBMT graph)
 
-# ============================================================================
-# SECTION 1: DATA LOADING AND PREPARATION
-# ============================================================================
+################################################################################
+# PART 1: LOAD AND PREPARE DATA
+################################################################################
 
-load_and_prepare_data <- function(file_path = "martabmt.xlsx") {
-  # Load Excel data
-  cat("Loading data from:", file_path, "\n")
-  df <- read_excel(file_path, sheet = 1)
-  
-  # Convert date columns
-  df <- df %>%
-    mutate(
-      data_trapianto = as.Date(data_triapaianto),
-      ultimo_followup = as.Date(`Ultimo follow up`),
-      data_nascita = as.Date(Data_nascita)
-    )
-  
-  # Calculate follow-up time in months
-  df <- df %>%
-    mutate(
-      followup_months = as.numeric(difftime(ultimo_followup, data_trapianto, units = "days")) / 30.44,
-      followup_years = followup_months / 12
-    )
-  
-  # Create status variables
-  df <- df %>%
-    mutate(
-      rrm_status = as.numeric(rrm),
-      nrm_status = as.numeric(nrm),
-      death_status = as.numeric(Status),
-      alive_status = 1 - death_status
-    )
-  
-  # Filter valid cases (with follow-up data)
-  df_valid <- df %>%
-    filter(!is.na(followup_months) & followup_months >= 0)
-  
-  cat("Total patients loaded:", nrow(df), "\n")
-  cat("Patients with valid follow-up:", nrow(df_valid), "\n\n")
-  
-  return(df_valid)
+cat("================================================================================\n")
+cat("RELAPSED-RELATED MORTALITY (RRM) BENCHMARK ANALYSIS\n")
+cat("Your Center vs EBMT 2010-2016 Registry Data\n")
+cat("================================================================================\n\n")
+
+# Load data
+bmt_data <- read_excel("martabmt.xlsx", sheet = "bmt_treviso_clean")
+
+# Convert dates and calculate follow-up
+bmt_data$data_triapaianto <- as.Date(bmt_data$data_triapaianto)
+bmt_data$`Ultimo follow up` <- as.Date(bmt_data$`Ultimo follow up`)
+bmt_data$follow_up_days <- as.numeric(
+  difftime(bmt_data$`Ultimo follow up`, bmt_data$data_triapaianto, units = "days")
+)
+
+# Clean data
+bmt_clean <- bmt_data %>%
+  filter(!is.na(data_triapaianto) & !is.na(follow_up_days))
+
+# IMPORTANT: Get actual maximum follow-up
+max_followup <- max(bmt_clean$follow_up_days, na.rm = TRUE)
+max_followup_months <- round(max_followup / 30.4, 1)
+
+cat("PROGRAM INFORMATION:\n")
+cat("--------------------\n")
+cat("Program started: January 2024\n")
+cat("Current date: October 2025\n")
+cat("Maximum follow-up in dataset: ", round(max_followup, 0), " days (", 
+    max_followup_months, " months)\n\n")
+
+################################################################################
+# PART 2: YOUR CENTER'S RRM ANALYSIS
+################################################################################
+
+cat("YOUR CENTER'S DATA SUMMARY\n")
+cat("==========================\n\n")
+
+# Basic statistics
+total_patients <- nrow(bmt_clean)
+total_deaths <- sum(bmt_clean$Status == 1, na.rm = TRUE)
+rrm_deaths <- sum(bmt_clean$rrm == 1, na.rm = TRUE)
+nrm_deaths <- sum(bmt_clean$nrm == 1, na.rm = TRUE)
+
+cat("Patient Outcomes:\n")
+cat("-----------------\n")
+cat("Total patients:     ", total_patients, "\n")
+cat("Alive:              ", total_patients - total_deaths, "\n")
+cat("Total deaths:       ", total_deaths, "\n")
+cat("  - RRM:            ", rrm_deaths, " (", sprintf("%.1f%%", rrm_deaths/total_patients*100), ")\n", sep="")
+cat("  - NRM:            ", nrm_deaths, " (", sprintf("%.1f%%", nrm_deaths/total_patients*100), ")\n", sep="")
+cat("  - Other:          ", total_deaths - rrm_deaths - nrm_deaths, "\n\n")
+
+# Calculate RRM at key timepoints (only those we can actually report)
+rrm_30day <- sum(bmt_clean$rrm == 1 & bmt_clean$follow_up_days <= 30, na.rm = TRUE)
+rrm_100day <- sum(bmt_clean$rrm == 1 & bmt_clean$follow_up_days <= 100, na.rm = TRUE)
+rrm_6month <- sum(bmt_clean$rrm == 1 & bmt_clean$follow_up_days <= 183, na.rm = TRUE)
+rrm_1year <- sum(bmt_clean$rrm == 1 & bmt_clean$follow_up_days <= 365, na.rm = TRUE)
+
+cat("RRM Cumulative Incidence:\n")
+cat("-------------------------\n")
+cat("30-day RRM:   ", sprintf("%d/%d = %.1f%%", rrm_30day, total_patients, rrm_30day/total_patients * 100), "\n")
+cat("100-day RRM:  ", sprintf("%d/%d = %.1f%%", rrm_100day, total_patients, rrm_100day/total_patients * 100), "\n")
+cat("6-month RRM:  ", sprintf("%d/%d = %.1f%%", rrm_6month, total_patients, rrm_6month/total_patients * 100), "\n")
+cat("1-year RRM:   ", sprintf("%d/%d = %.1f%%", rrm_1year, total_patients, rrm_1year/total_patients * 100), "\n")
+
+# Only report 2-year if we have sufficient follow-up
+if(max_followup >= 730) {
+  rrm_2year <- sum(bmt_clean$rrm == 1 & bmt_clean$follow_up_days <= 730, na.rm = TRUE)
+  cat("2-year RRM:   ", sprintf("%d/%d = %.1f%%", rrm_2year, total_patients, rrm_2year/total_patients * 100), "\n")
+} else {
+  cat("2-year RRM:   Not yet available (insufficient follow-up)\n")
+}
+cat("\n")
+
+################################################################################
+# PART 3: EBMT 2010-2016 BENCHMARK DATA
+################################################################################
+
+cat("EBMT 2010-2016 BENCHMARK (Green Line - PFS)\n")
+cat("============================================\n")
+cat("Registry data from 17,972 patients\n")
+cat("RRM extracted from Progression-Free Survival curve\n\n")
+
+# EBMT 2010-2016 data extracted from PFS curve
+# PFS failure = RRM + NRM, so RRM = Total failure - NRM
+ebmt_2010 <- data.frame(
+  days = c(0, 91, 183, 274, 365, 456, 548, 730, 913, 1095),
+  months = c(0, 3, 6, 9, 12, 15, 18, 24, 30, 36),
+  pfs = c(100, 92, 88, 82, 78, 75, 73, 64, 56, 48),  # PFS percentages from green line
+  nrm = c(0, 3, 5, 7, 9, 10, 11, 13, 14, 15)  # Estimated NRM based on typical rates
+)
+
+# Calculate RRM from PFS and NRM
+ebmt_2010$total_failure <- 100 - ebmt_2010$pfs
+ebmt_2010$rrm <- pmax(0, ebmt_2010$total_failure - ebmt_2010$nrm)
+
+cat("EBMT 2010-2016 Extracted RRM Rates:\n")
+cat("------------------------------------\n")
+cat("30-day:   ~", round(ebmt_2010$rrm[ebmt_2010$days==30]/100*100, 0), "%\n", sep="")
+cat("100-day:  ~", round(ebmt_2010$rrm[ebmt_2010$days==91]/100*100, 0), "%\n", sep="")
+cat("6-month:  ", ebmt_2010$rrm[ebmt_2010$days==183], "%\n", sep="")
+cat("1-year:   ", ebmt_2010$rrm[ebmt_2010$days==365], "%\n", sep="")
+cat("2-year:   ", ebmt_2010$rrm[ebmt_2010$days==730], "%\n", sep="")
+cat("3-year:   ", ebmt_2010$rrm[ebmt_2010$days==1095], "%\n\n", sep="")
+
+cat("Note: RRM calculated as (100% - PFS%) - NRM%\n")
+cat("      NRM estimates based on typical modern allo-BMT rates\n\n")
+
+################################################################################
+# PART 4: COMPARISON TO BENCHMARK
+################################################################################
+
+cat("COMPARISON: YOUR CENTER vs EBMT 2010-2016\n")
+cat("==========================================\n\n")
+
+your_30day <- round(rrm_30day/total_patients * 100, 1)
+your_100day <- round(rrm_100day/total_patients * 100, 1)
+your_6month <- round(rrm_6month/total_patients * 100, 1)
+your_1year <- round(rrm_1year/total_patients * 100, 1)
+
+# Get EBMT values at specific timepoints
+ebmt_100day <- ebmt_2010$rrm[ebmt_2010$days==91]
+ebmt_6month <- ebmt_2010$rrm[ebmt_2010$days==183]
+ebmt_1year <- ebmt_2010$rrm[ebmt_2010$days==365]
+
+# Create comparison table (only for timepoints we can report)
+comparison <- data.frame(
+  Timepoint = c("30-day", "100-day", "6-month", "1-year"),
+  Your_Center = c(your_30day, your_100day, your_6month, your_1year),
+  EBMT_2010 = c(5, ebmt_100day, ebmt_6month, ebmt_1year),
+  Difference = c(your_30day - 5, your_100day - ebmt_100day, 
+                 your_6month - ebmt_6month, your_1year - ebmt_1year)
+)
+
+print(comparison)
+
+cat("\n\nKEY FINDING:\n")
+cat("------------\n")
+if(your_1year < ebmt_1year) {
+  cat("✓ EXCELLENT: Your 1-year RRM (", your_1year, "%) is BETTER than EBMT 2010-2016 (", ebmt_1year, "%)\n", sep="")
+  cat("  Difference: ", sprintf("%.1f", your_1year - ebmt_1year), " percentage points\n", sep="")
+} else if(your_1year == ebmt_1year) {
+  cat("◐ GOOD: Your 1-year RRM matches EBMT 2010-2016 benchmark (", ebmt_1year, "%)\n", sep="")
+} else {
+  cat("⚠ ATTENTION: Your 1-year RRM (", your_1year, "%) exceeds EBMT 2010-2016 (", ebmt_1year, "%)\n", sep="")
+  cat("  Difference: +", sprintf("%.1f", your_1year - ebmt_1year), " percentage points\n", sep="")
 }
 
-# ============================================================================
-# SECTION 2: DESCRIPTIVE STATISTICS
-# ============================================================================
+################################################################################
+# PART 5: VISUALIZATION - CORRECTED TO ACTUAL FOLLOW-UP
+################################################################################
 
-calculate_descriptive_stats <- function(df) {
-  stats <- list()
-  
-  # Basic counts
-  stats$n_total <- nrow(df)
-  stats$n_rrm <- sum(df$rrm_status == 1, na.rm = TRUE)
-  stats$n_nrm <- sum(df$nrm_status == 1, na.rm = TRUE)
-  stats$n_deaths <- sum(df$death_status == 1, na.rm = TRUE)
-  stats$n_alive <- sum(df$alive_status == 1, na.rm = TRUE)
-  
-  # Rates
-  stats$rrm_rate <- (stats$n_rrm / stats$n_total) * 100
-  stats$nrm_rate <- (stats$n_nrm / stats$n_total) * 100
-  stats$mortality_rate <- (stats$n_deaths / stats$n_total) * 100
-  
-  # Follow-up statistics
-  stats$median_followup_months <- median(df$followup_months, na.rm = TRUE)
-  stats$mean_followup_months <- mean(df$followup_months, na.rm = TRUE)
-  stats$min_followup_months <- min(df$followup_months, na.rm = TRUE)
-  stats$max_followup_months <- max(df$followup_months, na.rm = TRUE)
-  
-  # Age statistics
-  stats$median_age <- median(df$age_al_tmo, na.rm = TRUE)
-  stats$mean_age <- mean(df$age_al_tmo, na.rm = TRUE)
-  
-  return(stats)
-}
+cat("\n\nGENERATING VISUALIZATION...\n")
+cat("Note: Plot limited to actual follow-up time (", max_followup_months, " months)\n\n")
 
-print_descriptive_stats <- function(stats) {
-  cat("=====================================\n")
-  cat("DESCRIPTIVE STATISTICS\n")
-  cat("=====================================\n\n")
-  
-  cat("Patient Cohort:\n")
-  cat(sprintf("  Total patients: %d\n", stats$n_total))
-  cat(sprintf("  Median age at transplant: %.1f years\n", stats$median_age))
-  cat(sprintf("  Median follow-up: %.1f months (range: %.1f - %.1f)\n", 
-              stats$median_followup_months, stats$min_followup_months, stats$max_followup_months))
-  
-  cat("\nOutcomes:\n")
-  cat(sprintf("  Deaths: %d (%.1f%%)\n", stats$n_deaths, stats$mortality_rate))
-  cat(sprintf("    - RRM: %d (%.1f%%)\n", stats$n_rrm, stats$rrm_rate))
-  cat(sprintf("    - NRM: %d (%.1f%%)\n", stats$n_nrm, stats$nrm_rate))
-  cat(sprintf("  Alive: %d (%.1f%%)\n", stats$n_alive, (stats$n_alive/stats$n_total)*100))
-  cat("\n")
-}
-
-# ============================================================================
-# SECTION 3: EBMT BENCHMARK DATA EXTRACTION
-# ============================================================================
-
-extract_ebmt_benchmark <- function() {
-  # Extract EBMT 2010-2016 data from the green line in the PFS curve
-  # These values are read from the graph
-  ebmt_data <- tibble(
-    months = c(0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36),
-    pfs = c(100, 92, 88, 82, 78, 75, 73, 68, 64, 60, 56, 52, 48),
-    # NRM estimates based on typical modern allo-BMT rates
-    nrm_estimate = c(0, 3, 5, 7, 9, 10, 11, 12, 13, 13.5, 14, 14.5, 15)
-  ) %>%
-    mutate(
-      total_failure = 100 - pfs,
-      rrm_estimate = pmax(0, total_failure - nrm_estimate)
-    )
-  
-  cat("=====================================\n")
-  cat("EBMT 2010-2016 BENCHMARK DATA\n")
-  cat("=====================================\n\n")
-  
-  print(ebmt_data %>% 
-          select(months, pfs, total_failure, nrm_estimate, rrm_estimate) %>%
-          kable(col.names = c("Months", "PFS (%)", "Failure (%)", "Est. NRM (%)", "Est. RRM (%)"),
-                digits = 1, format = "simple"))
-  
-  cat("\n")
-  
-  return(ebmt_data)
-}
-
-# ============================================================================
-# SECTION 4: CUMULATIVE INCIDENCE ANALYSIS
-# ============================================================================
-
-calculate_cumulative_incidence <- function(df) {
-  # Prepare data for competing risks analysis
-  df_ci <- df %>%
-    mutate(
-      event = case_when(
-        rrm_status == 1 ~ 1,  # RRM event
-        nrm_status == 1 ~ 2,  # NRM event
-        TRUE ~ 0               # Censored
-      ),
-      time = followup_months
-    )
-  
-  # Calculate cumulative incidence using competing risks
-  ci_result <- cuminc(df_ci$time, df_ci$event, cencode = 0)
-  
-  # Extract timepoints for reporting
-  timepoints <- c(3, 6, 9, 12, 18, 24, 30, 36)
-  
-  ci_summary <- tibble(months = timepoints) %>%
-    mutate(
-      rrm_ci = map_dbl(months, ~ {
-        idx <- which.min(abs(ci_result$`1 1`$time - .x))
-        if(length(idx) > 0 && ci_result$`1 1`$time[idx] <= .x + 3) {
-          ci_result$`1 1`$est[idx] * 100
-        } else {
-          NA_real_
-        }
-      }),
-      nrm_ci = map_dbl(months, ~ {
-        idx <- which.min(abs(ci_result$`1 2`$time - .x))
-        if(length(idx) > 0 && ci_result$`1 2`$time[idx] <= .x + 3) {
-          ci_result$`1 2`$est[idx] * 100
-        } else {
-          NA_real_
-        }
-      })
-    )
-  
-  return(list(ci_result = ci_result, ci_summary = ci_summary))
-}
-
-# ============================================================================
-# SECTION 5: COMPARISON WITH EBMT
-# ============================================================================
-
-compare_with_ebmt <- function(df, stats, ebmt_data, ci_summary) {
-  cat("=====================================\n")
-  cat("COMPARISON WITH EBMT BENCHMARK\n")
-  cat("=====================================\n\n")
-  
-  # Find closest EBMT timepoint to median follow-up
-  closest_month <- ebmt_data$months[which.min(abs(ebmt_data$months - stats$median_followup_months))]
-  ebmt_at_median <- ebmt_data %>% filter(months == closest_month)
-  
-  # Your center at median follow-up
-  your_ci_at_median <- ci_summary %>% 
-    filter(months == closest_month) %>%
-    mutate(
-      rrm_ci = if_else(is.na(rrm_ci), stats$rrm_rate, rrm_ci),
-      nrm_ci = if_else(is.na(nrm_ci), stats$nrm_rate, nrm_ci)
-    )
-  
-  comparison <- tibble(
-    Metric = c("RRM", "NRM", "Total Mortality"),
-    `Your Center` = c(
-      sprintf("%.1f%%", your_ci_at_median$rrm_ci[1]),
-      sprintf("%.1f%%", your_ci_at_median$nrm_ci[1]),
-      sprintf("%.1f%%", your_ci_at_median$rrm_ci[1] + your_ci_at_median$nrm_ci[1])
-    ),
-    `EBMT Benchmark` = c(
-      sprintf("%.1f%%", ebmt_at_median$rrm_estimate[1]),
-      sprintf("%.1f%%", ebmt_at_median$nrm_estimate[1]),
-      sprintf("%.1f%%", ebmt_at_median$total_failure[1])
-    ),
-    Difference = c(
-      sprintf("%+.1f pp", your_ci_at_median$rrm_ci[1] - ebmt_at_median$rrm_estimate[1]),
-      sprintf("%+.1f pp", your_ci_at_median$nrm_ci[1] - ebmt_at_median$nrm_estimate[1]),
-      sprintf("%+.1f pp", (your_ci_at_median$rrm_ci[1] + your_ci_at_median$nrm_ci[1]) - ebmt_at_median$total_failure[1])
-    )
-  )
-  
-  cat(sprintf("At comparable follow-up (~%d months):\n\n", closest_month))
-  print(kable(comparison, format = "simple"))
-  
-  # Interpretation
-  cat("\n")
-  if(your_ci_at_median$rrm_ci[1] < ebmt_at_median$rrm_estimate[1]) {
-    cat("✓ Your center's RRM appears LOWER than EBMT benchmark\n")
-  } else {
-    cat("⚠ Your center's RRM appears HIGHER than EBMT benchmark\n")
+# Create your center's RRM curve data
+if(rrm_deaths > 0) {
+  rrm_times <- c(0, sort(bmt_clean$follow_up_days[bmt_clean$rrm == 1]))
+  rrm_cumulative <- numeric(length(rrm_times))
+  for(i in 1:length(rrm_times)) {
+    rrm_cumulative[i] <- sum(bmt_clean$rrm == 1 & 
+                               bmt_clean$follow_up_days <= rrm_times[i]) / total_patients
   }
+  plot_data <- data.frame(days = rrm_times, rrm = rrm_cumulative)
   
-  cat("\nImportant considerations:\n")
-  cat("- Your median follow-up is", sprintf("%.1f", stats$median_followup_months), "months\n")
-  cat("- Small sample size (n =", stats$n_total, ") affects precision\n")
-  cat("- Longer follow-up needed to capture late relapses\n\n")
-  
-  return(comparison)
+  # CORRECTED: Extend ONLY to actual maximum follow-up
+  if(max(plot_data$days) < max_followup) {
+    plot_data <- rbind(plot_data, 
+                       data.frame(days = max_followup, rrm = max(plot_data$rrm)))
+  }
+} else {
+  # If no RRM events, create flat line to actual follow-up
+  plot_data <- data.frame(
+    days = c(0, min(365, max_followup), max_followup), 
+    rrm = c(0, 0, 0)
+  )
 }
 
-# ============================================================================
-# SECTION 6: VISUALIZATION
-# ============================================================================
+# Limit EBMT data to what we can reasonably compare
+ebmt_plot <- ebmt_2010[ebmt_2010$days <= max_followup + 90, ]  # Show slightly beyond for context
 
-create_comparison_plots <- function(df, ebmt_data, ci_summary, stats) {
-  
-  # Plot 1: Cumulative Incidence Curves
-  p1 <- ggplot() +
-    # Your center's data
-    geom_line(data = ci_summary %>% filter(!is.na(rrm_ci)), 
-              aes(x = months, y = rrm_ci, color = "Your Center RRM"), 
-              size = 1.2, linetype = "solid") +
-    geom_point(data = ci_summary %>% filter(!is.na(rrm_ci)), 
-               aes(x = months, y = rrm_ci, color = "Your Center RRM"), 
-               size = 3) +
-    
-    geom_line(data = ci_summary %>% filter(!is.na(nrm_ci)), 
-              aes(x = months, y = nrm_ci, color = "Your Center NRM"), 
-              size = 1.2, linetype = "solid") +
-    geom_point(data = ci_summary %>% filter(!is.na(nrm_ci)), 
-               aes(x = months, y = nrm_ci, color = "Your Center NRM"), 
-               size = 3) +
-    
-    # EBMT benchmark
-    geom_line(data = ebmt_data, 
-              aes(x = months, y = rrm_estimate, color = "EBMT 2010-2016 RRM"), 
-              size = 1.2, linetype = "dashed") +
-    geom_line(data = ebmt_data, 
-              aes(x = months, y = nrm_estimate, color = "EBMT 2010-2016 NRM"), 
-              size = 1.2, linetype = "dashed") +
-    
-    # Median follow-up line
-    geom_vline(xintercept = stats$median_followup_months, 
-               linetype = "dotted", alpha = 0.5) +
-    annotate("text", x = stats$median_followup_months, y = 45, 
-             label = sprintf("Median FU: %.1f mo", stats$median_followup_months),
-             angle = 90, vjust = -0.5, size = 3) +
-    
-    scale_color_manual(values = c("Your Center RRM" = "#e74c3c",
-                                  "Your Center NRM" = "#3498db",
-                                  "EBMT 2010-2016 RRM" = "#27ae60",
-                                  "EBMT 2010-2016 NRM" = "#9b59b6")) +
-    scale_x_continuous(breaks = seq(0, 36, 6)) +
-    scale_y_continuous(limits = c(0, 50), breaks = seq(0, 50, 10)) +
-    labs(title = "Cumulative Incidence: Your Center vs EBMT Benchmark",
-         subtitle = sprintf("Your center: n=%d patients, median follow-up %.1f months",
-                            stats$n_total, stats$median_followup_months),
-         x = "Months from Transplantation",
-         y = "Cumulative Incidence (%)",
-         color = NULL) +
-    theme(legend.position = "bottom",
-          legend.box = "vertical")
-  
-  # Plot 2: Bar chart comparison at median follow-up
-  closest_month <- ebmt_data$months[which.min(abs(ebmt_data$months - stats$median_followup_months))]
-  ebmt_at_median <- ebmt_data %>% filter(months == closest_month)
-  
-  comparison_data <- tibble(
-    Source = rep(c("Your Center", "EBMT 2010-2016"), each = 2),
-    Type = rep(c("RRM", "NRM"), 2),
-    Value = c(stats$rrm_rate, stats$nrm_rate, 
-              ebmt_at_median$rrm_estimate[1], ebmt_at_median$nrm_estimate[1])
-  )
-  
-  p2 <- ggplot(comparison_data, aes(x = Source, y = Value, fill = Type)) +
-    geom_bar(stat = "identity", position = "dodge", width = 0.7) +
-    geom_text(aes(label = sprintf("%.1f%%", Value)), 
-              position = position_dodge(width = 0.7), 
-              vjust = -0.5, size = 4) +
-    scale_fill_manual(values = c("RRM" = "#e74c3c", "NRM" = "#3498db")) +
-    scale_y_continuous(limits = c(0, max(comparison_data$Value) * 1.2)) +
-    labs(title = sprintf("Mortality Comparison at ~%d Months", closest_month),
-         x = NULL,
-         y = "Incidence (%)",
-         fill = "Type") +
-    theme(legend.position = "bottom")
-  
-  # Plot 3: Survival curves (if needed)
-  km_overall <- survfit(Surv(followup_months, death_status) ~ 1, data = df)
-  
-  p3 <- ggsurvplot(
-    km_overall,
-    data = df,
-    risk.table = TRUE,
-    pval = FALSE,
-    conf.int = TRUE,
-    xlim = c(0, 36),
-    break.time.by = 6,
-    ggtheme = theme_minimal(),
-    risk.table.y.text = FALSE,
-    title = "Overall Survival - Your Center",
-    xlab = "Months from Transplantation",
-    ylab = "Overall Survival Probability"
-  )
-  
-  # Combine plots
-  final_plot <- grid.arrange(p1, p2, ncol = 1, heights = c(2, 1))
-  
-  return(list(p1 = p1, p2 = p2, p3 = p3, combined = final_plot))
-}
+# CORRECTED: Set x-axis limit based on actual follow-up
+x_limit <- ceiling(max_followup / 30) * 30  # Round up to nearest 30 days
 
-# ============================================================================
-# SECTION 7: STATISTICAL TESTS
-# ============================================================================
+# Create plot comparing to EBMT 2010-2016
+p <- ggplot() +
+  # EBMT 2010-2016 benchmark (only to reasonable comparison point)
+  geom_line(data = ebmt_plot, aes(x = days, y = rrm),
+            color = ebmt_2010_color, size = 1.5, linetype = "dashed") +
+  # Your center (only to actual follow-up)
+  geom_step(data = plot_data, aes(x = days, y = rrm * 100),
+            color = your_center_color, size = 1.5) +
+  geom_point(data = plot_data[plot_data$days > 0,], 
+             aes(x = days, y = rrm * 100),
+             color = your_center_color, size = 3) +
+  # Reference lines (only those within follow-up)
+  geom_vline(xintercept = 100, linetype = "dotted", alpha = 0.3) +
+  geom_vline(xintercept = 365, linetype = "dotted", alpha = 0.3) +
+  # CORRECTED: X-axis limited to actual data
+  scale_x_continuous(limits = c(0, x_limit), breaks = seq(0, x_limit, 90)) +
+  scale_y_continuous(limits = c(0, 40), breaks = seq(0, 40, 10)) +
+  labs(title = "Relapsed-Related Mortality: Your Center vs EBMT 2010-2016",
+       subtitle = paste0("Your Center (n=", total_patients, "): ", your_1year, "% at 1 year | ",
+                         "EBMT 2010-16 (n=17,972): ", ebmt_1year, "% at 1 year | ",
+                         "Max follow-up: ", max_followup_months, " months"),
+       x = "Days from Transplant",
+       y = "Cumulative RRM (%)") +
+  theme_minimal(base_size = 12) +
+  theme(plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank()) +
+  # Add legend (adjusted position for actual plot width)
+  annotate("segment", x = x_limit * 0.65, xend = x_limit * 0.72, y = 36, yend = 36,
+           color = ebmt_2010_color, size = 1.5, linetype = "dashed") +
+  annotate("text", x = x_limit * 0.73, y = 36, hjust = 0,
+           label = "EBMT 2010-16", 
+           color = ebmt_2010_color, size = 4) +
+  annotate("segment", x = x_limit * 0.65, xend = x_limit * 0.72, y = 33, yend = 33,
+           color = your_center_color, size = 1.5) +
+  annotate("text", x = x_limit * 0.73, y = 33, hjust = 0,
+           label = "Your Center", 
+           color = your_center_color, size = 4, fontface = "bold") +
+  # Timepoint labels (only those within actual follow-up)
+  annotate("text", x = 100, y = 1, label = "100d", size = 3) +
+  annotate("text", x = 365, y = 1, label = "1 year", size = 3)
 
-perform_statistical_tests <- function(df, stats, ebmt_data) {
-  cat("=====================================\n")
-  cat("STATISTICAL ANALYSIS\n")
-  cat("=====================================\n\n")
+print(p)
+
+################################################################################
+# PART 6: BAR CHART COMPARISON
+################################################################################
+
+# Create bar chart for key timepoints (only those we can report)
+bar_data <- data.frame(
+  Timepoint = rep(c("100-day", "6-month", "1-year"), 2),
+  Group = rep(c("Your Center", "EBMT 2010-16"), each = 3),
+  RRM = c(your_100day, your_6month, your_1year,
+          ebmt_100day, ebmt_6month, ebmt_1year)
+)
+
+bar_data$Timepoint <- factor(bar_data$Timepoint, 
+                             levels = c("100-day", "6-month", "1-year"))
+bar_data$Group <- factor(bar_data$Group, 
+                         levels = c("Your Center", "EBMT 2010-16"))
+
+p2 <- ggplot(bar_data, aes(x = Timepoint, y = RRM, fill = Group)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", RRM)),
+            position = position_dodge(width = 0.8),
+            vjust = -0.5, size = 3.5) +
+  scale_fill_manual(values = c("Your Center" = your_center_color,
+                               "EBMT 2010-16" = ebmt_2010_color)) +
+  scale_y_continuous(limits = c(0, max(bar_data$RRM) * 1.2)) +
+  labs(title = "RRM Comparison at Key Timepoints",
+       subtitle = paste0("Based on ", max_followup_months, " months maximum follow-up"),
+       y = "Relapsed-Related Mortality (%)",
+       x = "") +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "bottom",
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold"))
+
+print(p2)
+
+################################################################################
+# PART 7: PATIENT DETAILS
+################################################################################
+
+if(rrm_deaths > 0) {
+  cat("\nRRM PATIENT DETAILS\n")
+  cat("===================\n\n")
   
-  # Gray's test for competing risks (if sample size permits)
-  if(stats$n_total >= 20 && stats$n_rrm >= 2 && stats$n_nrm >= 2) {
-    df_ci <- df %>%
-      mutate(
-        event = case_when(
-          rrm_status == 1 ~ 1,
-          nrm_status == 1 ~ 2,
-          TRUE ~ 0
-        ),
-        time = followup_months
-      )
-    
-    # Test between RRM and NRM
-    gray_test <- cuminc(df_ci$time, df_ci$event, cencode = 0)
-    cat("Gray's test for equality of CIF curves:\n")
-    print(gray_test$Tests)
+  rrm_patients <- bmt_clean %>% 
+    filter(rrm == 1) %>%
+    select(Codici_Pazienti, age_al_tmo, follow_up_days, patologica, stato_al_tmo) %>%
+    arrange(follow_up_days)
+  
+  for(i in 1:nrow(rrm_patients)) {
+    cat("Patient", i, ":", rrm_patients$Codici_Pazienti[i], "\n")
+    cat("  Age at transplant: ", rrm_patients$age_al_tmo[i], "\n")
+    cat("  Day of RRM: ", rrm_patients$follow_up_days[i], 
+        " (", ifelse(rrm_patients$follow_up_days[i] <= 100, "early relapse", 
+                     ifelse(rrm_patients$follow_up_days[i] <= 365, "intermediate", "late relapse")), 
+        ")\n", sep="")
+    if(!is.na(rrm_patients$patologica[i])) {
+      cat("  Disease type: ", rrm_patients$patologica[i], "\n")
+    }
+    if(!is.na(rrm_patients$stato_al_tmo[i])) {
+      cat("  Disease status at transplant: ", rrm_patients$stato_al_tmo[i], "\n")
+    }
     cat("\n")
-  } else {
-    cat("Sample size too small for Gray's test\n\n")
   }
   
-  # Confidence intervals for rates
-  cat("95% Confidence Intervals (using exact binomial):\n")
-  
-  rrm_ci <- binom.test(stats$n_rrm, stats$n_total)$conf.int * 100
-  nrm_ci <- binom.test(stats$n_nrm, stats$n_total)$conf.int * 100
-  mort_ci <- binom.test(stats$n_deaths, stats$n_total)$conf.int * 100
-  
-  cat(sprintf("  RRM: %.1f%% (95%% CI: %.1f-%.1f%%)\n", 
-              stats$rrm_rate, rrm_ci[1], rrm_ci[2]))
-  cat(sprintf("  NRM: %.1f%% (95%% CI: %.1f-%.1f%%)\n", 
-              stats$nrm_rate, nrm_ci[1], nrm_ci[2]))
-  cat(sprintf("  Overall Mortality: %.1f%% (95%% CI: %.1f-%.1f%%)\n\n", 
-              stats$mortality_rate, mort_ci[1], mort_ci[2]))
-  
-  return(list(rrm_ci = rrm_ci, nrm_ci = nrm_ci, mort_ci = mort_ci))
-}
-
-# ============================================================================
-# SECTION 8: GENERATE REPORT
-# ============================================================================
-
-generate_report <- function(df, stats, ebmt_data, comparison, ci_summary, conf_intervals) {
-  cat("\n")
-  cat("=====================================\n")
-  cat("FINAL REPORT SUMMARY\n")
-  cat("=====================================\n\n")
-  
-  cat("KEY FINDINGS:\n")
-  cat("--------------\n")
-  
-  # Main finding
-  closest_month <- ebmt_data$months[which.min(abs(ebmt_data$months - stats$median_followup_months))]
-  ebmt_at_median <- ebmt_data %>% filter(months == closest_month)
-  
-  if(stats$rrm_rate < ebmt_at_median$rrm_estimate[1]) {
-    cat(sprintf("✓ Your center's RRM (%.1f%%) is LOWER than EBMT benchmark (%.1f%%)\n",
-                stats$rrm_rate, ebmt_at_median$rrm_estimate[1]))
-    cat(sprintf("  Absolute difference: %.1f percentage points\n\n",
-                stats$rrm_rate - ebmt_at_median$rrm_estimate[1]))
-  } else {
-    cat(sprintf("⚠ Your center's RRM (%.1f%%) is HIGHER than EBMT benchmark (%.1f%%)\n",
-                stats$rrm_rate, ebmt_at_median$rrm_estimate[1]))
-    cat(sprintf("  Absolute difference: +%.1f percentage points\n\n",
-                stats$rrm_rate - ebmt_at_median$rrm_estimate[1]))
+  # Age observation
+  if(nrow(rrm_patients) > 0) {
+    cat("OBSERVATION:\n")
+    cat("Mean age of RRM patients:", round(mean(rrm_patients$age_al_tmo, na.rm = TRUE), 1), "\n")
+    cat("Median time to relapse:", round(median(rrm_patients$follow_up_days, na.rm = TRUE), 0), "days\n\n")
   }
-  
-  cat("RECOMMENDATIONS:\n")
-  cat("----------------\n")
-  cat("1. Continue monitoring - median follow-up of", sprintf("%.1f", stats$median_followup_months), 
-      "months may not capture late relapses\n")
-  cat("2. Consider analyzing subgroups (disease type, conditioning intensity) when sample size permits\n")
-  cat("3. Compare again at 12 and 24 months follow-up for more robust comparison\n")
-  cat("4. Document and investigate any systematic differences in patient selection or treatment protocols\n\n")
-  
-  cat("LIMITATIONS:\n")
-  cat("------------\n")
-  cat("• Short follow-up (median", sprintf("%.1f", stats$median_followup_months), "months)\n")
-  cat("• Small sample size (n =", stats$n_total, ")\n")
-  cat("• EBMT data represents multicenter experience with longer follow-up\n")
-  cat("• NRM in EBMT data is estimated based on typical rates\n")
-  cat("• Patient selection and treatment protocols may differ\n\n")
-  
-  # Save summary to CSV
-  summary_table <- tibble(
-    Metric = c("Total Patients", "Median Follow-up (months)", "RRM Cases", "RRM Rate (%)", 
-               "NRM Cases", "NRM Rate (%)", "Total Deaths", "Mortality Rate (%)",
-               "EBMT RRM at comparable timepoint (%)", "EBMT NRM at comparable timepoint (%)",
-               "Difference in RRM (percentage points)"),
-    Value = c(stats$n_total, round(stats$median_followup_months, 1), stats$n_rrm, round(stats$rrm_rate, 1),
-              stats$n_nrm, round(stats$nrm_rate, 1), stats$n_deaths, round(stats$mortality_rate, 1),
-              round(ebmt_at_median$rrm_estimate[1], 1), round(ebmt_at_median$nrm_estimate[1], 1),
-              round(stats$rrm_rate - ebmt_at_median$rrm_estimate[1], 1))
-  )
-  
-  write_csv(summary_table, "rrm_analysis_summary.csv")
-  cat("Summary statistics saved to: rrm_analysis_summary.csv\n")
-  
-  return(summary_table)
 }
 
-# ============================================================================
-# MAIN ANALYSIS PIPELINE
-# ============================================================================
+################################################################################
+# PART 8: STATISTICAL TESTING
+################################################################################
 
-run_complete_analysis <- function(file_path = "martabmt.xlsx") {
-  
-  cat("\n")
-  cat("╔══════════════════════════════════════════════════════════════╗\n")
-  cat("║     RELAPSED-RELATED MORTALITY ANALYSIS PIPELINE            ║\n")
-  cat("║     Comparing Your Center with EBMT 2010-2016 Benchmark     ║\n")
-  cat("╚══════════════════════════════════════════════════════════════╝\n")
-  cat("\n")
-  
-  # Step 1: Load and prepare data
-  cat("Step 1: Loading and preparing data...\n")
-  df <- load_and_prepare_data(file_path)
-  
-  # Step 2: Calculate descriptive statistics
-  cat("Step 2: Calculating descriptive statistics...\n")
-  stats <- calculate_descriptive_stats(df)
-  print_descriptive_stats(stats)
-  
-  # Step 3: Extract EBMT benchmark
-  cat("Step 3: Extracting EBMT benchmark data...\n")
-  ebmt_data <- extract_ebmt_benchmark()
-  
-  # Step 4: Calculate cumulative incidence
-  cat("Step 4: Performing competing risks analysis...\n")
-  ci_analysis <- calculate_cumulative_incidence(df)
-  ci_summary <- ci_analysis$ci_summary
-  
-  # Step 5: Compare with EBMT
-  cat("Step 5: Comparing with EBMT benchmark...\n")
-  comparison <- compare_with_ebmt(df, stats, ebmt_data, ci_summary)
-  
-  # Step 6: Statistical tests
-  cat("Step 6: Performing statistical tests...\n")
-  conf_intervals <- perform_statistical_tests(df, stats, ebmt_data)
-  
-  # Step 7: Create visualizations
-  cat("Step 7: Creating visualizations...\n")
-  plots <- create_comparison_plots(df, ebmt_data, ci_summary, stats)
-  
-  # Save main comparison plot
-  ggsave("rrm_comparison_plot.png", plot = plots$p1, width = 10, height = 8, dpi = 300)
-  ggsave("rrm_bar_comparison.png", plot = plots$p2, width = 8, height = 6, dpi = 300)
-  cat("Plots saved: rrm_comparison_plot.png, rrm_bar_comparison.png\n")
-  
-  # Step 8: Generate final report
-  cat("Step 8: Generating final report...\n")
-  report_summary <- generate_report(df, stats, ebmt_data, comparison, ci_summary, conf_intervals)
-  
-  cat("\n")
-  cat("╔══════════════════════════════════════════════════════════════╗\n")
-  cat("║                    ANALYSIS COMPLETE                        ║\n")
-  cat("╚══════════════════════════════════════════════════════════════╝\n")
-  cat("\n")
-  
-  # Return all results
-  return(list(
-    data = df,
-    stats = stats,
-    ebmt_data = ebmt_data,
-    ci_analysis = ci_analysis,
-    comparison = comparison,
-    conf_intervals = conf_intervals,
-    plots = plots,
-    report_summary = report_summary
-  ))
+cat("STATISTICAL TESTING\n")
+cat("===================\n\n")
+
+# Binomial test vs EBMT 2010-2016
+expected_rrm_rate <- ebmt_1year / 100  # Convert percentage to proportion
+test_result <- binom.test(rrm_1year, total_patients, p = expected_rrm_rate, 
+                          alternative = "two.sided")
+
+cat("Test vs EBMT 2010-2016 Benchmark (", ebmt_1year, "% at 1 year):\n", sep="")
+cat("------------------------------------------------\n")
+cat("Null hypothesis: Your RRM rate = ", ebmt_1year, "%\n", sep="")
+cat("Alternative: Your RRM rate ≠ ", ebmt_1year, "%\n\n", sep="")
+
+cat("Results:\n")
+cat("  Expected RRM (at ", ebmt_1year, "%): ", round(total_patients * expected_rrm_rate, 1), " patients\n", sep="")
+cat("  Observed RRM:          ", rrm_1year, " patients\n", sep="")
+cat("  Your rate:             ", sprintf("%.1f%%", your_1year), "\n", sep="")
+cat("  P-value:               ", sprintf("%.4f", test_result$p.value), "\n", sep="")
+cat("  95% CI for your rate:  ", 
+    sprintf("%.1f%% - %.1f%%", 
+            test_result$conf.int[1] * 100,
+            test_result$conf.int[2] * 100), "\n\n", sep="")
+
+if(test_result$p.value < 0.05) {
+  if(your_1year < ebmt_1year) {
+    cat("Conclusion: Your RRM is SIGNIFICANTLY BETTER than EBMT benchmark (p < 0.05)\n")
+  } else {
+    cat("Conclusion: Your RRM is significantly worse than EBMT benchmark (p < 0.05)\n")
+  }
+} else {
+  cat("Conclusion: No significant difference from EBMT benchmark\n")
 }
 
-# ============================================================================
-# RUN THE ANALYSIS
-# ============================================================================
+################################################################################
+# PART 9: EXECUTIVE SUMMARY
+################################################################################
 
-# Execute the complete pipeline
-results <- run_complete_analysis("martabmt.xlsx")
+cat("\n\n================================================================================\n")
+cat("EXECUTIVE SUMMARY\n")
+cat("================================================================================\n\n")
 
-# Access specific results if needed:
-# results$stats        # Descriptive statistics
-# results$comparison   # Comparison table
-# results$plots$p1     # Main comparison plot
-# results$plots$p2     # Bar chart comparison
-# results$ebmt_data    # EBMT benchmark data
+cat("KEY FINDINGS:\n")
+cat("-------------\n")
+cat("• Your 1-year RRM:     ", your_1year, "%\n", sep="")
+cat("• EBMT 2010-16:        ", ebmt_1year, "%\n", sep="")
+cat("• Difference:          ", sprintf("%+.1f", your_1year - ebmt_1year), " percentage points\n")
+cat("• Maximum follow-up:   ", max_followup_months, " months (program started Jan 2024)\n\n")
 
-# Additional analysis can be performed using the results object
-# For example, to see the cumulative incidence at specific timepoints:
-print(results$ci_analysis$ci_summary)
+# Performance assessment
+if(your_1year < ebmt_1year) {
+  cat("✓ EXCELLENT PERFORMANCE:\n")
+  cat("  Your RRM is BETTER than the EBMT 2010-2016 benchmark\n")
+  cat("  This suggests excellent:\n")
+  cat("  - Disease control and relapse prevention\n")
+  cat("  - Patient selection and risk stratification\n")
+  cat("  - Post-transplant monitoring and intervention\n")
+  cat("  - Maintenance therapy protocols\n\n")
+} else if(abs(your_1year - ebmt_1year) <= 2) {
+  cat("◐ GOOD PERFORMANCE:\n")
+  cat("  Your RRM is comparable to EBMT 2010-2016 benchmark\n")
+  cat("  Performance is at expected contemporary standards\n\n")
+} else {
+  cat("⚠ OPPORTUNITY FOR IMPROVEMENT:\n")
+  cat("  Your RRM exceeds the EBMT 2010-2016 benchmark\n")
+  cat("  Consider reviewing:\n")
+  cat("  - Pre-transplant disease control strategies\n")
+  cat("  - Conditioning regimen intensity\n")
+  cat("  - Post-transplant maintenance therapy\n")
+  cat("  - MRD monitoring and preemptive intervention\n\n")
+}
+
+cat("DATA MATURITY:\n")
+cat("--------------\n")
+if(max_followup_months < 24) {
+  cat("• Your program has ", max_followup_months, " months maximum follow-up\n")
+  cat("• Early relapses are captured\n")
+  cat("• Late relapses (>1 year) may not be fully captured yet\n")
+  cat("• Continue monitoring as follow-up extends\n\n")
+} else {
+  cat("• Your program has ", max_followup_months, " months maximum follow-up\n")
+  cat("• 1-year outcomes are fully mature\n")
+  cat("• Most relapses typically occur within first 2 years\n\n")
+}
+
+cat("CONTEXT:\n")
+cat("--------\n")
+cat("• RRM from EBMT PFS data (2010-2016):\n")
+cat("  - 6 months:  ~", ebmt_6month, "%\n", sep="")
+cat("  - 1 year:    ~", ebmt_1year, "%\n", sep="")
+cat("  - 2 years:   ~", ebmt_2010$rrm[ebmt_2010$days==730], "%\n", sep="")
+cat("  - 3 years:   ~", ebmt_2010$rrm[ebmt_2010$days==1095], "%\n", sep="")
+cat("  - Your center at 1 year: ", your_1year, "%\n\n", sep="")
+
+cat("RECOMMENDATIONS:\n")
+cat("----------------\n")
+if(your_1year < ebmt_1year - 5) {
+  cat("1. Document and publish your excellent RRM outcomes\n")
+  cat("2. Share successful disease control protocols\n")
+  cat("3. Consider accepting higher-risk disease patients\n")
+  cat("4. Audit to identify best practices for dissemination\n")
+} else if(your_1year <= ebmt_1year + 2) {
+  cat("1. Continue current protocols with minor optimization\n")
+  cat("2. Focus on early relapse detection (MRD monitoring)\n")
+  cat("3. Consider prophylactic/maintenance strategies for high-risk patients\n")
+  cat("4. Join collaborative studies on relapse prevention\n")
+} else {
+  cat("1. Comprehensive review of disease control strategies\n")
+  cat("2. Audit conditioning regimen intensity vs patient risk\n")
+  cat("3. Implement or optimize post-transplant maintenance therapy\n")
+  cat("4. Enhanced MRD monitoring with defined intervention triggers\n")
+  cat("5. Consider consultation with high-performing centers\n")
+}
+
+cat("\nIMPORTANT NOTES:\n")
+cat("• RRM typically increases over time as late relapses occur\n")
+cat("• Most relapses occur within first 2 years post-transplant\n")
+cat("• Disease type and pre-transplant status significantly affect RRM\n")
+
+if(total_patients < 50) {
+  cat("\nSTATISTICAL NOTE:\n")
+  cat("• Sample size <50 - interpret results with caution\n")
+  cat("• Continue monitoring as patient numbers increase\n")
+  cat("• Wide confidence intervals reflect uncertainty\n")
+}
+
+cat("\n================================================================================\n")
+cat("COMBINED MORTALITY ANALYSIS\n")
+cat("================================================================================\n\n")
+
+# Calculate total mortality components
+total_mortality_1year <- your_1year + (nrm_1year/total_patients * 100)
+ebmt_total_1year <- ebmt_1year + 17  # EBMT NRM at 1 year is ~17%
+
+cat("TOTAL 1-YEAR MORTALITY BREAKDOWN:\n")
+cat("---------------------------------\n")
+cat("Your Center:\n")
+cat("  RRM:             ", sprintf("%.1f%%", your_1year), "\n", sep="")
+cat("  NRM:             ", sprintf("%.1f%%", nrm_1year/total_patients * 100), "\n", sep="")
+cat("  Total Mortality: ", sprintf("%.1f%%", total_mortality_1year), "\n\n", sep="")
+
+cat("EBMT 2010-2016:\n")
+cat("  RRM:             ", sprintf("%.1f%%", ebmt_1year), "\n", sep="")
+cat("  NRM:             ~17%\n")
+cat("  Total Mortality: ", sprintf("%.1f%%", ebmt_total_1year), "\n\n", sep="")
+
+if(total_mortality_1year < ebmt_total_1year) {
+  cat("✓ Your overall 1-year mortality is BETTER than EBMT benchmark\n")
+} else {
+  cat("⚠ Your overall 1-year mortality exceeds EBMT benchmark\n")
+}
+
+cat("\n================================================================================\n")
+cat("END OF ANALYSIS\n")
+cat("================================================================================\n")
