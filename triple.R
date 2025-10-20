@@ -1,5 +1,5 @@
 ################################################################################
-# BMT Dual Benchmark Survival Comparison
+# BMT Dual Benchmark Survival Comparison - FIXED DATE HANDLING
 # Your Center vs 2017-2022 vs EBMT 2010-2016
 ################################################################################
 
@@ -11,6 +11,7 @@ library(dplyr)
 library(ggplot2)
 library(tidyr)
 library(gridExtra)
+library(lubridate)  # Add this for better date handling
 
 # Define color scheme
 your_center_color <- "#E74C3C"      # Red for your center
@@ -18,7 +19,7 @@ benchmark_2017_color <- "#3498DB"    # Blue for 2017-2022
 ebmt_2010_color <- "#27AE60"        # Green for EBMT 2010-2016 (matching their graph)
 
 ################################################################################
-# PART 1: LOAD YOUR CENTER'S DATA
+# PART 1: LOAD YOUR CENTER'S DATA WITH FIXED DATE HANDLING
 ################################################################################
 
 cat("================================================================================\n")
@@ -29,9 +30,78 @@ cat("===========================================================================
 # Read your center's data
 bmt_data <- read_excel("martabmt.xlsx", sheet = "bmt_treviso_clean")
 
-# Prepare dates
-bmt_data$data_triapaianto <- as.Date(bmt_data$data_triapaianto)
-bmt_data$`Ultimo follow up` <- as.Date(bmt_data$`Ultimo follow up`)
+# Debug: Check the structure of date columns
+cat("Checking date column formats...\n")
+cat("data_triapaianto class:", class(bmt_data$data_triapaianto), "\n")
+cat("Ultimo follow up class:", class(bmt_data$`Ultimo follow up`), "\n")
+cat("Sample values:\n")
+print(head(bmt_data$data_triapaianto, 5))
+print(head(bmt_data$`Ultimo follow up`, 5))
+cat("\n")
+
+# Function to handle various date formats
+convert_date <- function(x) {
+  # If already a Date or POSIXct object
+  if(inherits(x, "Date")) return(x)
+  if(inherits(x, "POSIXct") || inherits(x, "POSIXlt")) return(as.Date(x))
+  
+  # If numeric (Excel date serial number)
+  if(is.numeric(x)) {
+    # Excel dates start from 1900-01-01 (Windows) or 1904-01-01 (Mac)
+    # Try Windows first (more common)
+    return(as.Date(x, origin = "1899-12-30"))
+  }
+  
+  # If character, try multiple formats
+  if(is.character(x)) {
+    # Try various common date formats
+    formats <- c(
+      "%Y-%m-%d",      # ISO format
+      "%d/%m/%Y",      # European format
+      "%m/%d/%Y",      # US format
+      "%d-%m-%Y",      # Alternative European
+      "%Y/%m/%d",      # Alternative ISO
+      "%d.%m.%Y",      # German format
+      "%d %b %Y",      # 01 Jan 2023
+      "%d %B %Y",      # 01 January 2023
+      "%Y%m%d"         # No separators
+    )
+    
+    for(fmt in formats) {
+      result <- try(as.Date(x, format = fmt), silent = TRUE)
+      if(!inherits(result, "try-error") && !all(is.na(result))) {
+        # Check if most values parsed successfully
+        if(sum(!is.na(result)) > length(x) * 0.5) {
+          return(result)
+        }
+      }
+    }
+    
+    # If nothing worked, try lubridate's smart parsing
+    result <- try(lubridate::dmy(x), silent = TRUE)
+    if(!inherits(result, "try-error")) return(as.Date(result))
+    
+    result <- try(lubridate::mdy(x), silent = TRUE)
+    if(!inherits(result, "try-error")) return(as.Date(result))
+    
+    result <- try(lubridate::ymd(x), silent = TRUE)
+    if(!inherits(result, "try-error")) return(as.Date(result))
+  }
+  
+  # If all else fails, return NA
+  warning("Could not parse dates. Returning NA values.")
+  return(rep(NA, length(x)))
+}
+
+# Convert dates with error handling
+bmt_data$data_triapaianto <- convert_date(bmt_data$data_triapaianto)
+bmt_data$`Ultimo follow up` <- convert_date(bmt_data$`Ultimo follow up`)
+
+# Check if conversion was successful
+cat("After conversion:\n")
+cat("Transplant dates - NA count:", sum(is.na(bmt_data$data_triapaianto)), "out of", nrow(bmt_data), "\n")
+cat("Follow-up dates - NA count:", sum(is.na(bmt_data$`Ultimo follow up`)), "out of", nrow(bmt_data), "\n")
+cat("Date range: ", as.character(range(bmt_data$data_triapaianto, na.rm = TRUE)), "\n\n")
 
 # Calculate survival time
 bmt_data$survival_days <- as.numeric(
@@ -40,9 +110,23 @@ bmt_data$survival_days <- as.numeric(
            units = "days")
 )
 
-# Clean data
+# Clean data - remove records with missing essential data
 bmt_clean <- bmt_data %>%
-  filter(!is.na(data_triapaianto) & !is.na(survival_days) & !is.na(Status))
+  filter(!is.na(data_triapaianto) & 
+           !is.na(`Ultimo follow up`) &
+           !is.na(survival_days) & 
+           !is.na(Status) &
+           survival_days >= 0)  # Remove negative survival times
+
+# Check for any issues
+if(nrow(bmt_clean) == 0) {
+  stop("No valid data after cleaning. Please check date formats in your Excel file.")
+}
+
+if(nrow(bmt_clean) < nrow(bmt_data) * 0.5) {
+  warning(paste("More than 50% of data removed during cleaning.",
+                "Original:", nrow(bmt_data), "Clean:", nrow(bmt_clean)))
+}
 
 # Statistics
 max_followup <- max(bmt_clean$survival_days, na.rm = TRUE)
@@ -51,11 +135,14 @@ median_followup <- median(bmt_clean$survival_days, na.rm = TRUE)
 cat("DATA SUMMARY:\n")
 cat("=============\n\n")
 cat("YOUR CENTER:\n")
-cat("- Total patients: ", nrow(bmt_clean), "\n")
+cat("- Total patients (after cleaning): ", nrow(bmt_clean), "\n")
+cat("- Removed during cleaning: ", nrow(bmt_data) - nrow(bmt_clean), "\n")
 cat("- Total deaths: ", sum(bmt_clean$Status == 1), "\n")
 cat("- Deaths within 1 year: ", sum(bmt_clean$Status == 1 & bmt_clean$survival_days <= 365), "\n")
 cat("- Median follow-up: ", round(median_followup, 0), " days (", 
-    round(median_followup/365.25, 1), " years)\n\n")
+    round(median_followup/365.25, 1), " years)\n")
+cat("- Max follow-up: ", round(max_followup, 0), " days (", 
+    round(max_followup/365.25, 1), " years)\n\n")
 
 # Create Kaplan-Meier for your center
 km_your_center <- survfit(Surv(survival_days, Status) ~ 1, data = bmt_clean)
@@ -93,13 +180,6 @@ cat("   - 1-year survival: 71%\n")
 cat("   - 2-year survival: 64%\n")
 cat("   - 3-year survival: 60%\n")
 cat("   - Sample size: 51,241 patients\n\n")
-
-cat("INTERESTING OBSERVATION:\n")
-cat("The EBMT 2010-2016 shows 72% 1-year survival, slightly higher than\n")
-cat("the 2017-2022 benchmark of 71%. This could reflect differences in:\n")
-cat("- Patient selection criteria\n")
-cat("- Registry vs specific center reporting\n")
-cat("- Geographic or demographic variations\n\n")
 
 ################################################################################
 # PART 3: CREATE COMPARISON TABLE
@@ -182,6 +262,11 @@ for(i in 1:nrow(comparison_df)) {
 cat("SURVIVAL COMPARISON TABLE (%):\n")
 cat("===============================\n")
 print(comparison_df, row.names = FALSE)
+
+################################################################################
+# Continue with the rest of the analysis...
+# (Parts 4-9 remain the same as in the original script)
+################################################################################
 
 ################################################################################
 # PART 4: PERFORMANCE ANALYSIS AT 1 YEAR
@@ -504,4 +589,3 @@ cat("continuous improvement in the field.\n")
 cat("\n================================================================================\n")
 cat("END OF ANALYSIS\n")
 cat("================================================================================\n")
-
